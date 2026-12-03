@@ -8,8 +8,10 @@ package com.alicehouse.buszi.data
  *    redistribution allowed; show the terms link; no endorsement; no City logos.
  *  - BC Transit: https://www.bctransit.com/open-data/terms-of-use. Licence to "use, reproduce,
  *    and redistribute"; must say BC Transit is the source; no BC Transit marks; data "as is".
- *    Modification/hosting a transformed copy is not expressly granted -> [packAllowed] = false
- *    until BC Transit confirms in writing.
+ *    Written confirmation 2026-12-03 from BC Transit (request PI-2321): converting the static
+ *    GTFS into a compressed database and hosting it for the app is allowed, refreshed once a day
+ *    -> [packAllowed] = true. The terms also cover GTFS-RT; a free ad-supported app is fine.
+ *    Realtime polling limit not given yet: keep polling minimal (>= 30 s, only while in use).
  *  - TransLink: GTFS Static Data terms. Same "use, reproduce, and redistribute" licence, must
  *    disclose commercial use to TransLink, and must show [requiredNotice] prominently, verbatim.
  *    Real-time needs an API key limited to 1,000 requests/day, which cannot serve many app
@@ -113,6 +115,7 @@ object Regions {
         disclaimer = "This app is independent. It is not affiliated with, sponsored by, or endorsed by BC Transit " +
             "or its local government partners. Data is provided \"as is\" and may be inaccurate. Always check official sources.",
         shortCredit = "Data source: BC Transit. Not affiliated with BC Transit.",
+        packAllowed = true, // confirmed in writing 2026-12-03 (PI-2321)
     )
 
     private fun b(minLat: Double, minLon: Double, maxLat: Double, maxLon: Double) = doubleArrayOf(minLat, minLon, maxLat, maxLon)
