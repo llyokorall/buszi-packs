@@ -49,6 +49,12 @@ data class Region(
     val liveNotice: String? = null,
     /** True only when the licence clearly allows hosting a transformed copy (prebuilt pack). */
     val packAllowed: Boolean = false,
+    /**
+     * Shortest time between two downloads of a live feed, while the app is on screen. 20 s by default
+     * (BC Transit's vehicle feed changes every ~18 s, measured 2026-12-03); longer where the agency
+     * asked for it (Edmonton: 30 s, in writing).
+     */
+    val minLivePollMs: Long = 20_000,
     /** GTFS route types not imported (licence or data-quality reasons). */
     val excludeRouteTypes: Set<Int> = emptySet(),
     /**
@@ -143,6 +149,7 @@ object Regions {
             "Times are estimates provided \"as is\" and may be inaccurate. Always check official sources.",
         shortCredit = "Data: City of Edmonton Open Data. Not affiliated with the City.",
         packAllowed = true,
+        minLivePollMs = 30_000, // City of Edmonton, 2026-11-25: feeds update every 30 s, do not poll faster
     )
 
     private const val TRANSLINK_NOTICE =
