@@ -27,7 +27,10 @@ import kotlin.system.exitProcess
  * Only regions whose licence allows hosting a transformed copy ([Region.packAllowed]) are built,
  * unless --local-test is given (for size/speed testing on your own machine; never publish those).
  *
- * Usage: --out <dir> [--regions id1,id2] [--local-test]
+ * A region that fails to build keeps its entry from the previously published packs.json (--previous),
+ * so one agency being down never removes its pack from the manifest.
+ *
+ * Usage: --out <dir> [--regions id1,id2] [--previous packs.json] [--local-test]
  */
 fun main(args: Array<String>) {
     val opts = args.toList()
@@ -45,25 +48,58 @@ fun main(args: Array<String>) {
     }
 
     val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(30)).build()
+    val previous = previousEntries(value("--previous")?.let(::File))
     val entries = ArrayList<String>()
+    var built = 0
     var failures = 0
     for (r in regions) {
         val t0 = System.currentTimeMillis()
         try {
-            val e = buildPack(r, out, http)
-            entries.add(e)
+            entries.add(withRetries(r.id) { buildPack(r, out, http) })
+            built++
             println("OK   ${r.id} in ${(System.currentTimeMillis() - t0) / 1000}s")
         } catch (e: Exception) {
             failures++
             System.err.println("FAIL ${r.id}: ${e.message}")
+            // A half-written file must not be uploaded over the published one.
+            File(out, "${r.id}.db.gz").delete()
+            val old = previous[r.id]
+            if (old != null) entries.add(old)
+            // Shown as an annotation on the GitHub Actions run.
+            println("::warning title=Pack ${r.id}::${e.message} - ${if (old != null) "kept the previous pack" else "no previous pack"}")
         }
     }
     File(out, "packs.json").writeText(
         "{\n  \"schema\": ${GtfsSchema.VERSION},\n  \"generated\": \"${Instant.now()}\",\n  \"packs\": {\n" +
             entries.joinToString(",\n") + "\n  }\n}\n"
     )
-    println("Wrote ${entries.size} packs to ${out.absolutePath} ($failures failed)")
-    if (entries.isEmpty()) exitProcess(1)
+    println("Wrote ${entries.size} packs to ${out.absolutePath} ($built built, $failures failed)")
+    if (built == 0) exitProcess(1)
+}
+
+/** Entry lines of an earlier packs.json by region id; empty if it is missing or has another schema. */
+private fun previousEntries(file: File?): Map<String, String> {
+    if (file == null || !file.isFile) return emptyMap()
+    val text = file.readText()
+    val schema = Regex("\"schema\": (\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull()
+    if (schema != GtfsSchema.VERSION) return emptyMap()
+    val entry = Regex("\"([^\"]+)\": \\{\"version\": .*\\}")
+    return text.lineSequence().map { it.trimEnd().removeSuffix(",") }
+        .mapNotNull { line -> entry.find(line)?.let { it.groupValues[1] to line } }
+        .toMap()
+}
+
+/** Agencies sometimes answer 403 or 5xx for a moment, so try three times before giving up. */
+private fun <T> withRetries(id: String, block: () -> T): T {
+    for (wait in longArrayOf(15, 45)) {
+        try {
+            return block()
+        } catch (e: Exception) {
+            println("     $id: ${e.message}, retrying in ${wait}s")
+            Thread.sleep(wait * 1000)
+        }
+    }
+    return block()
 }
 
 private fun buildPack(r: Region, out: File, http: HttpClient): String {
@@ -94,6 +130,10 @@ private fun buildPack(r: Region, out: File, http: HttpClient): String {
                 )
             }
             sink.closeAll()
+            // An empty feed must count as a failure, or it would replace a good pack.
+            c.createStatement().use { s ->
+                s.executeQuery("SELECT COUNT(*) FROM trips").use { it.next(); check(it.getInt(1) > 0) { "Feed has no trips" } }
+            }
             c.commit()
             c.autoCommit = true
             // Android's SQLiteOpenHelper checks this; it must match GtfsDatabase.VERSION.

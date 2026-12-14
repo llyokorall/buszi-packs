@@ -22,20 +22,40 @@ jobs:
     env:
       PACKS_ONLY: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+          cache: gradle
       - name: Test core
         run: ./gradlew :core:jvmTest --no-configuration-cache
+      - name: Fetch the published packs.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3; do
+            gh release download packs -p packs.json -D previous --clobber && break
+            sleep $((i * 10))
+          done
+          test -f previous/packs.json || echo "::warning::No previous packs.json"
       - name: Build packs
-        run: ./gradlew :packbuilder:run --no-configuration-cache --args="--out ${{ github.workspace }}/out"
+        run: ./gradlew :packbuilder:run --no-configuration-cache --args="--out ${{ github.workspace }}/out --previous ${{ github.workspace }}/previous/packs.json"
       - name: Publish to release "packs"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # GitHub sometimes answers 502 while replacing an asset, so every upload is retried.
+          upload() {
+            for i in 1 2 3 4 5; do
+              gh release upload packs "$@" --clobber && return 0
+              echo "::warning::Upload failed (attempt $i)"
+              sleep $((i * 20))
+            done
+            return 1
+          }
           gh release view packs >/dev/null 2>&1 || gh release create packs --title "Region packs" \
             --notes "Auto-built Buszi timetable packs. Source data and licences: see docs/COMPLIANCE.md."
-          gh release upload packs out/*.db.gz out/packs.json --clobber
+          # The manifest goes last, so it never names a pack that is not there yet.
+          upload out/*.db.gz
+          upload out/packs.json
